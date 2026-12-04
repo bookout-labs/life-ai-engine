@@ -5,7 +5,8 @@
     "module": "esnext",
     "moduleResolution": "bundler",
     "types": [],
-    "skipLibCheck": true
+    "skipLibCheck": true,
+    "tsBuildInfoFile": "../../.cache/mcp.tsbuildinfo"
   },
   "include": ["worker.ts", "worker-configuration.d.ts"]
 }

@@ -5,6 +5,8 @@ on:
   pull_request:
     branches: [main]
   merge_group:
+  push:
+    branches: [main]
 permissions:
   contents: read
 jobs:
@@ -19,10 +21,11 @@ jobs:
         ports:
           - 5432:5432
         options: >-
+          --tmpfs /var/lib/postgresql:rw,size=1g
           --health-cmd pg_isready
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
+          --health-interval 2s
+          --health-timeout 2s
+          --health-retries 15
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -30,24 +33,51 @@ jobs:
           node-version: 26
           cache: npm
       - run: npm ci
-      # The official Vale binary, pinned by checksum, so npm run check lints rules here as it does locally.
-      - name: Install Vale
-        run: |
-          curl -fsSLo vale.tgz https://github.com/vale-cli/vale/releases/download/v3.26.0/vale_3.26.0_Linux_64-bit.tar.gz
-          echo "22aa69a556558e4a9dfc63c17030777383d8d3c48dcdfad655fa98e839d666ed  vale.tgz" | sha256sum -c -
-          sudo tar -xzf vale.tgz -C /usr/local/bin vale
-      - name: Install pinned gitleaks for scan fixtures
+      - name: Restore compiler caches
+        uses: actions/cache/restore@v5
+        with:
+          path: .cache
+          key: check-compilers-${{ runner.os }}-${{ hashFiles('package-lock.json', 'tsconfig.json', 'apps/mcp/tsconfig.json') }}-${{ github.sha }}
+          restore-keys: |
+            check-compilers-${{ runner.os }}-${{ hashFiles('package-lock.json', 'tsconfig.json', 'apps/mcp/tsconfig.json') }}-
+            check-compilers-${{ runner.os }}-
+      - name: Cache pinned Vale and gitleaks binaries
+        id: tools-cache
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/life-ai-ci-tools
+          key: ci-tools-${{ runner.os }}-vale-3.26.0-gitleaks-8.30.1
+      # The official Vale and gitleaks binaries, pinned by checksum, cached across runs.
+      - name: Install pinned Vale and gitleaks
         env:
-          V: 8.30.1
+          GITLEAKS_VERSION: 8.30.1
         run: |
-          mkdir -p "$RUNNER_TEMP/gitleaks-fixtures"
-          cd "$RUNNER_TEMP/gitleaks-fixtures"
-          base=https://github.com/gitleaks/gitleaks/releases/download/v$V
-          curl -sSfLO "$base/gitleaks_${V}_linux_x64.tar.gz" -O "$base/gitleaks_${V}_checksums.txt"
-          grep " gitleaks_${V}_linux_x64.tar.gz$" "gitleaks_${V}_checksums.txt" | sha256sum -c -
-          tar xzf "gitleaks_${V}_linux_x64.tar.gz" gitleaks
+          tools_dir="$HOME/.cache/life-ai-ci-tools"
+          mkdir -p "$tools_dir"
+          if [ ! -x "$tools_dir/vale" ]; then
+            work=$(mktemp -d)
+            curl -fsSLo "$work/vale.tgz" https://github.com/vale-cli/vale/releases/download/v3.26.0/vale_3.26.0_Linux_64-bit.tar.gz
+            echo "22aa69a556558e4a9dfc63c17030777383d8d3c48dcdfad655fa98e839d666ed  $work/vale.tgz" | sha256sum -c -
+            tar -xzf "$work/vale.tgz" -C "$tools_dir" vale
+          fi
+          if [ ! -x "$tools_dir/gitleaks" ]; then
+            work=$(mktemp -d)
+            base="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}"
+            curl -sSfLo "$work/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" "$base/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+            curl -sSfLo "$work/gitleaks_${GITLEAKS_VERSION}_checksums.txt" "$base/gitleaks_${GITLEAKS_VERSION}_checksums.txt"
+            (cd "$work" && grep " gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz$" "gitleaks_${GITLEAKS_VERSION}_checksums.txt" | sha256sum -c -)
+            tar -xzf "$work/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" -C "$tools_dir" gitleaks
+          fi
+          echo "$tools_dir" >> "$GITHUB_PATH"
+          echo "GITLEAKS_TEST_BINARY=$tools_dir/gitleaks" >> "$GITHUB_ENV"
       - run: npm run check
         env:
+          NODE_COMPILE_CACHE: ${{ github.workspace }}/.cache/node-compile-cache
           TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
           GH_TOKEN: ${{ github.token }}
-          GITLEAKS_TEST_BINARY: ${{ runner.temp }}/gitleaks-fixtures/gitleaks
+      - name: Save compiler caches on main
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v5
+        with:
+          path: .cache
+          key: check-compilers-${{ runner.os }}-${{ hashFiles('package-lock.json', 'tsconfig.json', 'apps/mcp/tsconfig.json') }}-${{ github.sha }}
