@@ -32,6 +32,8 @@
     "check:dead": "knip",
     "check:test": "node --test \".agents/**/*.test.ts\" \"packages/**/*.test.ts\"",
     "check:rules": "node .agents/scripts/stale-rules.ts && node .agents/scripts/rules.ts && node .agents/scripts/instruction-paths.ts",
+    "check:staged": "node .agents/scripts/pre-commit.ts",
+    "hooks:install": "git config core.hooksPath .agents/hooks",
     "fix": "biome check --write .",
     "migrate": "DATABASE_URL=\"$(neon cs --ssl verify-full)&sslrootcert=system\" dbmate",
     "deploy": "wrangler deploy -c apps/mcp/wrangler.jsonc",
